@@ -323,9 +323,8 @@ FFTW planner flags for all DFT plans (2D X–Z and 1D Y in fft_setup.c / wisdom_
 // ====================================================================================
 // EXTERNAL WHITE NOISE
 // ====================================================================================
-// Runtime, not compile time: set ZD_WhiteNoiseDirectory and ZD_white_noise_layout in the
-// par2 file, and name the files with one ZD_f_NL_<shape> + ZD_f_NL or with ZD_white_noise_name
-// (see deps/zeldovich_core/src/parameters.cpp). Masked modes (DC, Nyquist, k_cutoff sphere if
+// Runtime, not compile time: set ZD_WhiteNoise (absolute file stem; files <stem>_y.<y>) and
+// ZD_WhiteNoiseLayout ("zfast" or "xfast") in the par2 file (see deps/zeldovich_core/src/parameters.cpp). Masked modes (DC, Nyquist, k_cutoff sphere if
 // CornerModes = 0) stay zero.
 
 // 1 = write the input density D of each primary y-slice (after loading/colouring and masking,
@@ -339,10 +338,10 @@ FFTW planner flags for all DFT plans (2D X–Z and 1D Y in fft_setup.c / wisdom_
 #endif
 
 // 1 = write the unit white noise w = D / sqrt(P(k)) of each primary y-slice to
-//     DUMP_NOISE_DIR/output_k_space_slab_y.<y> in the ZD_white_noise_layout = "monofonic" input
+//     DUMP_NOISE_DIR/output_k_space_slab_y.<y> in the ZD_WhiteNoiseLayout = "zfast" input
 //     format (complex doubles, [x][z] with z fastest, N0 = N, masked modes 0). Computed from the
 //     double-precision D before any cast; the RNG stream is untouched, so a seed run with this
-//     flag produces the same ICs as without it, and a ZD_WhiteNoiseDirectory rerun on the dumped
+//     flag produces the same ICs as without it, and a ZD_WhiteNoise rerun on the dumped
 //     files reproduces them (round-trip test).
 #ifndef DUMP_NOISE_SLABS
 #define DUMP_NOISE_SLABS 0

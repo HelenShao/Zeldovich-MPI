@@ -3,6 +3,9 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <sstream>
+#include <algorithm>
+#include <cctype>
 
 #include "parameters.h"
 #include "zeldovich.h"
@@ -52,9 +55,9 @@ void ZeldovichParameters::set_defaults(void) {
     version       = -1;  // All new ICs should use verison 2 (default), but version 1 is
                          // available for backwards compatibility
     CornerModes = 0;     // Legal default (no corner modes)
-    white_noise_dir    = "";  // Legal default: draw the Gaussian field from the RNG
-    white_noise_layout = "";  // Required when white_noise_dir is set
-    white_noise_name   = "";  // Legal default: name the files by the f_NL shape and value
+    white_noise_stem   = "";  // Legal default: draw the Gaussian field from the RNG (ZD_Seed)
+    white_noise_layout = "";  // Required when ZD_WhiteNoise is set
+    old_white_noise_dir = ""; old_white_noise_layout = ""; old_white_noise_name = "";  // removed keys
     f_NL_local = f_NL_equil = f_NL_orthoCMB = f_NL_orthoLSS = 0.;  // Legal default: no shape
     n_s         = 1;     // Legal default (only used for f_NL)
     Omega_M     = 1.0;   // Legal default (only used for f_NL)
@@ -70,6 +73,31 @@ void ZeldovichParameters::initialize_from_stream(HeaderStream *stream) {
     register_vars();
     inputstream = stream;
     ReadHeader(*inputstream);
+
+    // The parser ignores keys it does not know, so a misspelled ZD_* key would silently fall back to a
+    // default (for ZD_WhiteNoise: random phases from ZD_Seed). Every ZD_* key belongs to this parser,
+    // apart from the few that only Abacus's launcher reads; anything else is a typo.
+    {
+        static const char *abacus_only_zd_keys[] = {"ZD_Pk_file_redshift", "ZD_cmd", "ZD_mpirun_cmd"};
+        std::string text(inputstream->buffer, inputstream->bufferlength);
+        std::istringstream lines(text);
+        std::string line;
+        int nbad = 0;
+        while (std::getline(lines, line)) {
+            size_t i = line.find_first_not_of(" \t");
+            if (i == std::string::npos || line.compare(i, 3, "ZD_") != 0) continue;
+            size_t j = i;
+            while (j < line.size() && (std::isalnum((unsigned char)line[j]) || line[j] == '_')) j++;
+            const std::string key = line.substr(i, j - i);
+            bool known = std::find(known_zd_keys.begin(), known_zd_keys.end(), key) != known_zd_keys.end();
+            for (const char *k : abacus_only_zd_keys) known = known || key == k;
+            if (!known) {
+                ZD_ERR("Unknown parameter {:s} (not a zeldovich-MPI ZD_* key; a typo?)\n", key);
+                nbad++;
+            }
+        }
+        if (nbad) exit(1);
+    }
 
     // Check the validity and compute derived quantities
     int status = setup();
@@ -114,9 +142,9 @@ void ZeldovichParameters::register_vars(void) {
     installscalar("ZD_qPLT_rescale", qPLTrescale, DONT_CARE);
     installscalar("ZD_PLT_target_z", PLT_target_z, DONT_CARE);
     installscalar("ZD_k_cutoff", k_cutoff, DONT_CARE);
-    // zeldovich-MPI never applies ZD_f_NL. It is the f_NL (any shape) baked into the
-    // ZD_WhiteNoiseDirectory noise and, with the ZD_f_NL_<shape> flags, picks the file name.
-    // Legacy zeldovich-PLT applies it as local f_NL.
+    // zeldovich-MPI never applies ZD_f_NL or reads the ZD_f_NL_<shape> flags beyond logging them: they
+    // record the f_NL (and shape) baked into the ZD_WhiteNoise noise. Legacy zeldovich-PLT applies
+    // ZD_f_NL as local f_NL.
     installscalar("ZD_f_NL", f_NL, DONT_CARE);
     installscalar("ZD_f_NL_local", f_NL_local, DONT_CARE);
     installscalar("ZD_f_NL_equil", f_NL_equil, DONT_CARE);
@@ -128,16 +156,18 @@ void ZeldovichParameters::register_vars(void) {
     installscalar("AllowDirectIO", AllowDirectIO, DONT_CARE);
     installscalar("ZD_Version", version, DONT_CARE);
     installscalar("ZD_CornerModes", CornerModes, DONT_CARE);
-    // Optional. When set, read unit white noise slabs <dir>/<stem>_y.<y>, y = 0..N/2, instead of
-    // drawing from the RNG (ZD_Seed is then unused). The stem follows the PNG noise generator's
-    // LOAD_WHITE_NOISE_FROM_FILE rules: exactly one nonzero ZD_f_NL_<shape> gives
-    // phi_<shape>_fNL<ZD_f_NL>_divided; otherwise ZD_white_noise_name (absolute, or relative to
-    // the directory); with neither, "monofonic" defaults to output_k_space_slab.
-    // Layout "xfast": N x N, x fastest. Layout "monofonic": N0 x N0 with N0 >= N, z fastest.
-    // Float or double is inferred from the file size.
-    installscalar("ZD_WhiteNoiseDirectory", white_noise_dir, DONT_CARE);
-    installscalar("ZD_white_noise_layout", white_noise_layout, DONT_CARE);
-    installscalar("ZD_white_noise_name", white_noise_name, DONT_CARE);
+    // Optional external unit white noise, replacing the RNG draw (ZD_Seed is then unused):
+    //   ZD_WhiteNoise       = absolute path stem; the files are <stem>_y.<y>, y = 0..N0/2
+    //   ZD_WhiteNoiseLayout = "zfast" (index x*N0 + z, z fastest; monofonIC's output_k_space_slab files)
+    //                         or "xfast" (index z*N0 + x, x fastest; the PNG noise generator, Ralf's files)
+    // Each file is an N0 x N0 grid of (re, im) pairs, N0 >= N; float or double and N0 are inferred from
+    // the file size, and N0 > N is cropped in k-space to the modes of the N^3 grid.
+    installscalar("ZD_WhiteNoise", white_noise_stem, DONT_CARE);
+    installscalar("ZD_WhiteNoiseLayout", white_noise_layout, DONT_CARE);
+    // Removed 2026-11-23 (setup() stops with a pointer to the replacements):
+    installscalar("ZD_WhiteNoiseDirectory", old_white_noise_dir, DONT_CARE);
+    installscalar("ZD_white_noise_layout", old_white_noise_layout, DONT_CARE);
+    installscalar("ZD_white_noise_name", old_white_noise_name, DONT_CARE);
 }
 
 int ZeldovichParameters::setup() {
@@ -232,69 +262,34 @@ int ZeldovichParameters::setup() {
     if (qonemode)
         ZD_ERR("one_mode: {:d}, {:d}, {:d}\n", one_mode[0], one_mode[1], one_mode[2]);
 
-    if (!white_noise_dir.empty()) {
-        if (white_noise_layout != "xfast" && white_noise_layout != "monofonic") {
-            ZD_ERR("ZD_white_noise_layout = \"{:s}\" must be \"xfast\" or \"monofonic\" "
-                   "when ZD_WhiteNoiseDirectory is set\n",
+    if (!old_white_noise_dir.empty() || !old_white_noise_layout.empty() || !old_white_noise_name.empty()) {
+        ZD_ERR("ZD_WhiteNoiseDirectory, ZD_white_noise_layout and ZD_white_noise_name were removed on 2026-11-23.\n"
+               "  Use ZD_WhiteNoise = \"<directory>/<file stem>\" (files <stem>_y.<y>, e.g. .../noise/output_k_space_slab\n"
+               "  for monofonIC, .../phi_local_fNL10_divided for the PNG generator) and\n"
+               "  ZD_WhiteNoiseLayout = \"zfast\" (was \"monofonic\") or \"xfast\".\n");
+        exit(1);
+    }
+    if (!white_noise_stem.empty()) {
+        if (white_noise_layout != "zfast" && white_noise_layout != "xfast") {
+            ZD_ERR("ZD_WhiteNoiseLayout = \"{:s}\" must be \"zfast\" or \"xfast\" when ZD_WhiteNoise is set\n",
                    white_noise_layout);
             exit(1);
         }
-        if (!fs::is_directory(white_noise_dir)) {
-            ZD_ERR("ZD_WhiteNoiseDirectory = {:s} is not a directory\n", white_noise_dir.string());
+        if (!white_noise_stem.is_absolute()) {
+            ZD_ERR("ZD_WhiteNoise = {:s} must be an absolute path stem (files <stem>_y.<y>)\n",
+                   white_noise_stem.string());
             exit(1);
         }
-
-        // File stem, same rules as the PNG generator's LOAD_WHITE_NOISE_FROM_FILE input.
-        const char *shape_names[4] = {"local", "equil", "orthoCMB", "orthoLSS"};
-        const double shape_on[4]   = {f_NL_local, f_NL_equil, f_NL_orthoCMB, f_NL_orthoLSS};
-        int nshapes = 0, shape = -1;
-        std::string shape_list;
-        for (int s = 0; s < 4; s++) {
-            if (shape_on[s] == 0.) continue;
-            nshapes++;
-            shape = s;
-            shape_list += std::string(" ZD_f_NL_") + shape_names[s];
-        }
-        if (nshapes > 1) {
-            ZD_ERR("Only one f_NL shape may be set for ZD_WhiteNoiseDirectory, but {:d} are nonzero:{:s}\n",
-                   nshapes, shape_list);
-            exit(1);
-        }
-        if (nshapes == 1 && !white_noise_name.empty()) {
-            ZD_ERR("ZD_white_noise_name = \"{:s}\" is only used when all f_NL shapes are 0, but{:s} "
-                   "is set; unset one of them\n", white_noise_name, shape_list);
-            exit(1);
-        }
-        std::string stem;
-        if (nshapes == 1) {
-            // f_NL as the generator writes it: whole numbers as integers (fNL100, fNL1000000),
-            // anything else with %g (fNL-2.5)
-            char fnl_str[64];
-            if (f_NL == std::floor(f_NL) && std::fabs(f_NL) < 1e15)
-                std::snprintf(fnl_str, sizeof(fnl_str), "%.0f", f_NL);
-            else
-                std::snprintf(fnl_str, sizeof(fnl_str), "%g", f_NL);
-            stem = std::string("phi_") + shape_names[shape] + "_fNL" + fnl_str + "_divided";
-        } else if (!white_noise_name.empty()) {
-            stem = white_noise_name;
-        } else if (white_noise_layout == "monofonic") {
-            stem = "output_k_space_slab";
-        } else {
-            ZD_ERR("ZD_white_noise_layout = \"xfast\" needs exactly one nonzero ZD_f_NL_<shape> "
-                   "(local/equil/orthoCMB/orthoLSS) or a ZD_white_noise_name (files <name>_y.<y>)\n");
-            exit(1);
-        }
-        white_noise_stem = fs::path(stem).is_absolute() ? fs::path(stem) : white_noise_dir / stem;
         const fs::path first = white_noise_stem.string() + "_y.0";
         if (!fs::exists(first)) {
-            ZD_ERR("No white noise file {:s} (check ZD_f_NL, the ZD_f_NL_<shape> flags, "
-                   "ZD_white_noise_name and ZD_WhiteNoiseDirectory)\n", first.string());
+            ZD_ERR("No white noise file {:s} (ZD_WhiteNoise is the path stem: <directory>/<stem>, files <stem>_y.<y>)\n",
+                   first.string());
             exit(1);
         }
         ZD_ERR("Reading external white noise {:s}_y.<y> (layout {:s}); ZD_Seed is unused\n",
                white_noise_stem.string(), white_noise_layout);
-    } else if (!white_noise_layout.empty() || !white_noise_name.empty()) {
-        ZD_ERR("ZD_white_noise_layout / ZD_white_noise_name are set but ZD_WhiteNoiseDirectory is not\n");
+    } else if (!white_noise_layout.empty()) {
+        ZD_ERR("ZD_WhiteNoiseLayout is set but ZD_WhiteNoise is not\n");
         exit(1);
     }
 

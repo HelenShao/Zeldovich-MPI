@@ -63,11 +63,11 @@ public:
                       // linear theory at PLT_target_z
     double PLT_target_z;  // The target redshift for the PLT rescaling
 
-    double f_NL;     // ZD_f_NL. Never applied in zeldovich-MPI: the f_NL (any shape) already baked
-                     // into the ZD_WhiteNoiseDirectory noise, also used to pick its file name.
-                     // Legacy zeldovich-PLT applies it as the local phi^2(x) prefactor.
-    double f_NL_local, f_NL_equil, f_NL_orthoCMB, f_NL_orthoLSS;  // ZD_f_NL_<shape>: nonzero = the
-                     // noise carries that shape (selects phi_<shape>_fNL<f_NL>_divided_y.<y>)
+    double f_NL;     // ZD_f_NL. Never applied in zeldovich-MPI: a record of the f_NL (any shape)
+                     // already baked into the ZD_WhiteNoise noise. Legacy zeldovich-PLT applies it
+                     // as the local phi^2(x) prefactor.
+    double f_NL_local, f_NL_equil, f_NL_orthoCMB, f_NL_orthoLSS;  // ZD_f_NL_<shape>: records which
+                     // shape the noise carries (metadata only; the file is named by ZD_WhiteNoise)
     double n_s;      // Spectral index of the primordial power (only used for f_NL)
     double Omega_M;  // Omega_M at z=0 (only used for f_NL)
 
@@ -84,10 +84,27 @@ public:
     int CornerModes;  // fill modes k > k_Ny. Default: 0.
 
     // External unit white noise, replacing the RNG draw: D = sqrt(P(k)) * w.
-    fs::path white_noise_dir;        // ZD_WhiteNoiseDirectory; "" (default) = draw from the RNG
-    std::string white_noise_layout;  // ZD_white_noise_layout: "xfast" or "monofonic"
-    std::string white_noise_name;    // ZD_white_noise_name: read <name>_y.<y> (instead of a shape)
-    fs::path white_noise_stem;       // set by setup(): the files are <white_noise_stem>_y.<y>
+    fs::path white_noise_stem;       // ZD_WhiteNoise: absolute path stem, files <stem>_y.<y>, y = 0..N0/2;
+                                     // "" (default) = draw from the RNG with ZD_Seed
+    std::string white_noise_layout;  // ZD_WhiteNoiseLayout: "zfast" (z fastest, e.g. monofonIC) or
+                                     // "xfast" (x fastest, e.g. the PNG noise generator); N0 >= N either way
+    // Removed keys, kept only to stop with a pointer to their replacements if a par2 still sets them.
+    fs::path old_white_noise_dir;    // ZD_WhiteNoiseDirectory
+    std::string old_white_noise_layout, old_white_noise_name;  // ZD_white_noise_layout, ZD_white_noise_name
+
+    // Every ZD_* key this parser knows (filled by the installscalar/installvector wrappers below).
+    // A ZD_* key in the parameter file that is not in this set is a typo: setup() stops on it.
+    std::vector<std::string> known_zd_keys;
+    template <typename T>
+    void installscalar(const std::string &name, T &var, bool must_define) {
+        if (name.rfind("ZD_", 0) == 0) known_zd_keys.push_back(name);
+        ParseHeader::installscalar(name, var, must_define);
+    }
+    template <typename T>
+    void installvector(const std::string &name, std::vector<T> &var, bool must_define, size_t maxlen = 1024) {
+        if (name.rfind("ZD_", 0) == 0) known_zd_keys.push_back(name);
+        ParseHeader::installvector(name, var, must_define, maxlen);
+    }
 
     int setup();
     // Check against the defaults; complain if something is missing.

@@ -178,13 +178,14 @@ static inline void store_prim_conj(
     #undef _SC
 }
 
-// External unit white noise (ZD_WhiteNoiseDirectory). The file stem is resolved in
-// ZeldovichParameters::setup().
+// External unit white noise (ZD_WhiteNoise = file stem, ZD_WhiteNoiseLayout = "zfast" or "xfast"),
+// checked in ZeldovichParameters::setup().
 
 // Read the k_y = global_y slab of external unit white noise, <stem>_y.<global_y>, into
 // w_re/w_im[z*N + x]. Values are raw (re, im) pairs, float or double, inferred from the file
-// size (an N0 x N0 grid cannot be both). xfast: N0 == N, index z*N0 + x (x fastest). monofonic:
-// N0 >= N, index x*N0 + z (z fastest); modes are taken by signed k, so N0 > N crops in k-space.
+// size (an N0 x N0 grid cannot be both), with N0 >= N. zfast: index x*N0 + z (z fastest, monofonIC);
+// xfast: index z*N0 + x (x fastest, the PNG generator). Modes are taken by signed k, so N0 > N crops
+// in k-space to the modes of the N^3 grid (and the k_y crop is which file is opened).
 // Target Nyquist entries are read but masked later.
 static void load_external_noise_slab(const char *stem, int xfast, int global_y, int N,
                                      double *w_re, double *w_im)
@@ -223,14 +224,9 @@ static void load_external_noise_slab(const char *stem, int xfast, int global_y, 
                 fname, nbytes, N);
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
-    if (xfast && N0 != (int64_t)N) {
-        fprintf(stderr, "ERROR: %s is N0=%ld but ZD_white_noise_layout = \"xfast\" requires N0 == N=%d\n",
-                fname, (long)N0, N);
-        MPI_Abort(MPI_COMM_WORLD, 1);
-    }
     if (global_y == 0) {
         fprintf(stderr, "[external noise] reading %s_y.<y>, layout %s, %s, N0=%ld\n", stem,
-                xfast ? "xfast (x fastest, no transpose)" : "monofonic (z fastest, transpose + crop)",
+                xfast ? "xfast (x fastest)" : "zfast (z fastest, transposed)",
                 is_float ? "float" : "double", (long)N0);
     }
 
@@ -251,16 +247,11 @@ static void load_external_noise_slab(const char *stem, int xfast, int global_y, 
         const int kz = (z <= N / 2) ? z : z - N;
         const int64_t sz = (kz >= 0) ? kz : kz + N0;
         for (int x = 0; x < N; x++) {
-            int64_t s;
-            if (xfast) {
-                // File is already x-fastest, matching w[z*N + x]. No transpose.
-                s = 2 * ((int64_t)z * N + x);
-            } else {
-                // Crop to |k_x| < N/2 and |k_z| < N/2; the k_y crop is which file is opened.
-                const int kx = (x <= N / 2) ? x : x - N;
-                const int64_t sx = (kx >= 0) ? kx : kx + N0;
-                s = 2 * (sx * N0 + sz);
-            }
+            // Signed-k crop to |k_x|, |k_z| <= N/2 (identity when N0 == N).
+            const int kx = (x <= N / 2) ? x : x - N;
+            const int64_t sx = (kx >= 0) ? kx : kx + N0;
+            const int64_t s = xfast ? 2 * (sz * N0 + sx)   // file x fastest, like w[z*N + x]
+                                    : 2 * (sx * N0 + sz);  // file z fastest: transpose
             w_re[(int64_t)z * N + x] = is_float ? (double)buf_f[s] : buf_d[s];
             w_im[(int64_t)z * N + x] = is_float ? (double)buf_f[s + 1] : buf_d[s + 1];
         }
@@ -390,7 +381,7 @@ void generate_zd_mpi_slice_pair_local(
     t_setup_end = omp_get_wtime();
 #endif
 
-    // ZD_WhiteNoiseDirectory set: replace the RNG draw with external unit white noise.
+    // ZD_WhiteNoise set: replace the RNG draw with external unit white noise.
     const char *noise_stem = (params_handle != NULL) ? zeldovich_params_get_white_noise_stem(params_handle) : NULL;
     const int ext_noise = (noise_stem != NULL);
     double *ext_noise_re = NULL;
@@ -978,7 +969,7 @@ void generate_zd_mpi_slice_pair_local(
         std::error_code dump_dir_ec;
         std::filesystem::create_directories(DUMP_NOISE_DIR, dump_dir_ec);
         char dump_fname[1024];
-        // monofonic default name, so ZD_white_noise_layout = "monofonic" reads it back as-is
+        // monofonIC's name and layout, so ZD_WhiteNoise = ".../output_k_space_slab" with ZD_WhiteNoiseLayout = "zfast" reads it back
         snprintf(dump_fname, sizeof(dump_fname), "%s/output_k_space_slab_y.%d", DUMP_NOISE_DIR, global_y);
         FILE *dump_fp = fopen(dump_fname, "wb");
         if (dump_fp == NULL) {

@@ -105,16 +105,12 @@ double zeldovich_params_get_k_cutoff(ParametersHandle params);
 // Returns: 0 = zero modes with k^2 >= k2_cutoff (default), non-zero = keep corner modes
 int zeldovich_params_get_CornerModes(ParametersHandle params);
 
-// Get ZD_WhiteNoiseDirectory
-// Returns: directory of external unit white noise slabs, or NULL if unset (draw from the RNG)
-const char* zeldovich_params_get_white_noise_dir(ParametersHandle params);
-
-// Get ZD_white_noise_layout
-// Returns: "xfast" or "monofonic" (validated in setup()), or NULL if unset
+// Get ZD_WhiteNoiseLayout
+// Returns: "zfast" or "xfast" (validated in setup()), or NULL if unset
 const char* zeldovich_params_get_white_noise_layout(ParametersHandle params);
 
-// Get the external white noise file stem resolved by setup() (files are <stem>_y.<y>)
-// Returns: the stem path, or NULL if ZD_WhiteNoiseDirectory is unset
+// Get ZD_WhiteNoise, the external white noise file stem (files are <stem>_y.<y>)
+// Returns: the stem path, or NULL if unset (draw from the RNG with ZD_Seed)
 const char* zeldovich_params_get_white_noise_stem(ParametersHandle params);
 
 // ====================================================================================
