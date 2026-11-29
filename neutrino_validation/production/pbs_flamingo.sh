@@ -19,8 +19,15 @@
 # Resubmitting resumes from the last checkpoint (abacus.run without --clean).
 
 set -o pipefail
+# RETIRED 2026-11-29: the FLAMINGO par2s moved to AbacusAurora Simulations/FLAMINGO/ and are launched with hashrun via
+# hackAurora/flamingo_runs/submit_and_check_flamingo_N2500.sh (code 25e7b5d9, per-box output check). This script used the old paths.
+echo "pbs_flamingo.sh is retired; use hackAurora/flamingo_runs/submit_and_check_flamingo_N2500.sh" >&2; exit 2
 
-CODE=/home/helenshao/abacus-store/9575f04_zmpi-neutrinos   # 9575f04 + zeldovich_mpi neutrinos, LOAD_EXTERNAL_NOISE=1
+CODE=${CODE:-/home/helenshao/abacus-store/04b3b7bec6fc0f4b162e20fdaee6d1a90ef10120}   # abacus aurora-zmpi-bump 04b3b7be (origin/aurora + zeldovich_mpi 05d3019):
+# the noise comes from ZD_WhiteNoise in FLAMINGO.par2 (runtime), not from a compile-time LOAD_EXTERNAL_NOISE build.
+# NOTE: from the 2026-11-23 white-noise key change on, FLAMINGO.par2 needs a build with zeldovich_mpi wn-standardize (ZD_WhiteNoise);
+# 04b3b7be still reads the old ZD_WhiteNoiseDirectory keys. Set CODE to the new build once it exists.
+# Before 2026-11-23: CODE=/home/helenshao/abacus-store/9575f04_zmpi-neutrinos (LOAD_EXTERNAL_NOISE=1 + ZD_EXTERNAL_NOISE_DIR).
 AA=${AA:-/home/helenshao/InitialConditions/AbacusAurora-flamingo}   # git worktree of AbacusAurora on branch flamingo-n2500 (the main checkout may be on another branch)
 [[ -n ${SIMNAME:-} ]] || { echo "set SIMNAME with qsub -v SIMNAME=AbacusAurora_FLAMINGO_<label>_N2500" >&2; exit 2; }
 PAR2=$AA/Simulations/flamingo_nu_N2500/$SIMNAME.par2
@@ -28,17 +35,18 @@ PROD=/home/helenshao/InitialConditions/abacus/subprojects/zeldovich_mpi/neutrino
 NOISE=/flare/Abacus/helenshao/ICs/flamingo_panphasia_N4096/noise
 
 cd "$CODE" && . ./env/aurora.sh
-# The build's compiled-in noise directory is the N0 = 2048 set: this override selects the N0 = 4096 set (required for NP = 2500^3).
-export ZD_EXTERNAL_NOISE_DIR=$NOISE
+# The noise must match FLAMINGO.par2's ZD_WhiteNoise (checked below and in the run log).
 
 if [[ ! -e /opt/aurora/26.181.0/oneapi/compiler/latest/lib/libsycl.so.9 ]]; then
     echo "wrong system image on $(hostname): /opt/aurora/26.181.0 missing" >&2
     exit 3
 fi
 [[ -r $PAR2 ]] || { echo "missing $PAR2" >&2; exit 2; }
+grep -q "^ZD_WhiteNoise *= *\"$NOISE/output_k_space_slab\"" "$AA/Simulations/FLAMINGO.par2" \
+    || { echo "FLAMINGO.par2 does not set ZD_WhiteNoise = \"$NOISE/output_k_space_slab\"" >&2; exit 2; }
 COSM=$(sed -n 's|^#include "\.\./\.\./Cosmologies/\(.*\)/cosm.def"|\1|p' "$PAR2")
 [[ -n $COSM && -s $AA/Cosmologies/$COSM/CLASS_power ]] || { echo "missing CLASS_power for cosmology '$COSM' in $PAR2" >&2; exit 2; }
-# Checkpoint containers (DAOS) are not supported by this build; aurora.def needs the variable defined.
+# No per-checkpoint DAOS containers (all storage on flare); aurora.def needs the variable defined.
 export ABACUS_CHECKPOINT_CONTAINERS=0
 [[ -r $NOISE/output_k_space_slab_y.0 && -r $NOISE/output_k_space_slab_y.2048 && ! -e $NOISE/output_k_space_slab_y.2049 ]] \
     || { echo "N0 = 4096 noise slabs (0..2048) not found under $NOISE" >&2; exit 2; }
@@ -63,7 +71,7 @@ attempt_tag=${PBS_JOBID%%.*}
     echo "code: $CODE"
     echo "par2: $PAR2 (AbacusAurora $(git -C "$AA" rev-parse --short HEAD) + uncommitted FLAMINGO_N2500 / FLAMINGO_cosm files); cosmology $COSM"
     echo "zeldovich_mpi: $(git -C "$CODE/subprojects/zeldovich_mpi" rev-parse HEAD 2>/dev/null)"
-    echo "ZD_EXTERNAL_NOISE_DIR: $ZD_EXTERNAL_NOISE_DIR"
+    echo "ZD_WhiteNoise (FLAMINGO.par2): $(sed -n 's|^ZD_WhiteNoise *= *"\([^"]*\)".*|\1|p' "$AA/Simulations/FLAMINGO.par2")"
     if [[ -d /flare/Abacus/helenshao/$SIMNAME ]]; then echo "existing working dir: resuming"; else echo "fresh start"; fi
     module list 2>&1
 } > "provenance.$attempt_tag.txt"
