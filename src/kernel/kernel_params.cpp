@@ -25,6 +25,8 @@ public:
     double pad_M = std::nan("");
     std::string png_dir = "png_slices";
     int file_float64 = 0;
+    double n_s = std::nan("");
+    int powerspec_k = 0;
 
     KernelParameters() {
         installscalar("BoxSize", box_size, DONT_CARE);
@@ -36,6 +38,8 @@ public:
         installscalar("KernelPadM", pad_M, DONT_CARE);
         installscalar("ZD_PNG_DIR", png_dir, DONT_CARE);
         installscalar("ZD_PNG_FileFloat64", file_float64, DONT_CARE);
+        installscalar("ZD_n_s", n_s, DONT_CARE);
+        installscalar("KernelPowerSpecK", powerspec_k, DONT_CARE);
     }
 };
 
@@ -65,6 +69,8 @@ extern "C" int kernel_params_load(const char *path, KernelParams *kp)
 
         set(p.box_size, &kp->box_size, &kp->found[0]);
         set(p.num_z_ranks, &kp->num_z_ranks, &kp->found[1]);
+        set(p.n_s, &kp->n_s, &kp->found_n_s);
+        kp->powerspec_k = p.powerspec_k ? 1 : 0;
         for (int i = 0; i < 4; i++) set(p.fnl[i], &kp->fnl[i], &kp->found[2 + i]);
         set(p.pad_M, &kp->pad_M, &kp->found[6]);
         if (!kp->found[6]) kp->pad_M = -1.0;

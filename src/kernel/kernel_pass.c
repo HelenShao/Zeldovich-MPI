@@ -58,12 +58,13 @@ static void kernel_alltoallv(const fftw_complex_t *sendbuf, const int64_t *sc, c
 // ====================================================================================
 
 void kernel_pass_init(KernelPass *P, const KernelLayout *K, MPI_Comm comm, double box_size,
-                      fftw_complex_t **phi, fftw_complex_t **out)
+                      double k_exp, fftw_complex_t **phi, fftw_complex_t **out)
 {
     memset(P, 0, sizeof(*P));
     P->K = K;
     P->comm = comm;
     P->kfund = 2.0 * M_PI / box_size;
+    P->k_exp = k_exp; 
     P->phi = phi;
     P->out = out;
 
@@ -112,6 +113,13 @@ void kernel_pass_free(KernelPass *P)
     FFTW_DESTROY_PLAN(P->plan1d_bwd);
     FFTW_DESTROY_PLAN(P->plan1d_fwd);
     free(P->recv_buffer);   // q_half aliases it
+}
+
+// |k|, or P_phi(k)^(-1/3) up to a constant (constants cancel: every shape has pG+pH+pJ = 0)
+static inline double k_eff(const KernelPass *P, double kk)
+{
+    double k = P->kfund * sqrt(kk);
+    return (P->k_exp == 1.0) ? k : pow(k, P->k_exp);   // pow(0, >0) = 0 keeps the DC convention
 }
 
 // ====================================================================================
@@ -166,7 +174,7 @@ static void stage_forward(KernelPass *P, const KernelShape *shape)
                             vi = -src[(size_t)iz_m * N + ix_m][1];
                         }
                         double kx = (double)kfreq(ix, N);
-                        double k = P->kfund * sqrt(kx * kx + ky * ky + kz * kz);
+                        double k = k_eff(P, kx*kx + ky*ky + kz*kz);
                         double g = kpow(k, shape->pG);
                         double h = kpow(k, shape->pH);
                         // G*phi + i*H*phi
@@ -357,7 +365,7 @@ static void stage_return(KernelPass *P, const KernelShape *shape, double coef)
             for (int ix = 0; ix < N; ix++) {
                 if (my_y_p == 0 && iz == 0 && ix == 0) continue;   // DC mode of Q set to zero
                 double kx = (double)kfreq(ix, N);
-                double k = P->kfund * sqrt(kx * kx + ky * ky + kz * kz);
+                double k = k_eff(P, kx*kx + ky*ky + kz*kz);
                 double J = shape->cJ * kpow(k, shape->pJ);
                 const fftw_complex_t *q = &row[pad_idx(ix, N, M)];
                 out[(size_t)iz * N + ix][0] += (real_t)(coef * ((*q)[0] * J));

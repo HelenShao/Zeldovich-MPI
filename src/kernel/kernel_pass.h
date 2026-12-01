@@ -29,6 +29,7 @@ typedef struct {
     const KernelLayout *K;
     MPI_Comm comm;
     double kfund;                 // 2*pi / BoxSize
+    double k_exp;                 // k_eff = |k|^k_exp: 1, or (4-n_s)/3 for P_phi^(-1/3)
 
     fftw_complex_t **phi;         // [my_num_pairs] primary slices, N*N [z][x]
     fftw_complex_t **out;         // [my_num_pairs] accumulated output, N*N [z][x]
@@ -46,10 +47,13 @@ typedef struct {
 } KernelPass;
 
 void kernel_pass_init(KernelPass *P, const KernelLayout *K, MPI_Comm comm, double box_size,
-                      fftw_complex_t **phi, fftw_complex_t **out);
+                      double k_exp, fftw_complex_t **phi, fftw_complex_t **out);
+                      
 void kernel_pass_free(KernelPass *P);
 
 void run_kernel_term(KernelPass *P, const KernelShape *shape, double coef);
+
+
 
 // Aligned allocation that aborts on failure (size rounded up to a page)
 fftw_complex_t *kernel_alloc_complex(int64_t count, const char *what);

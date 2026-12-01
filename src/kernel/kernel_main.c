@@ -129,6 +129,8 @@ int main(int argc, char **argv)
 
     if (hdr[0] != 0) FAIL("cannot read parameter file %s\n", param_file);
     if (!kp.found[0] || !kp.found[1]) FAIL("%s must define BoxSize and NumZRanks\n", param_file);
+    if (kp.powerspec_k && !kp.found_n_s) FAIL("KernelPowerSpecK = 1 needs ZD_n_s in %s\n", param_file);
+    const double k_exp = kp.powerspec_k ? (4.0 - kp.n_s) / 3.0 : 1.0;
     const char *png_dir = kp.png_dir;
     const char *out_dir = (out_dir_arg != NULL && out_dir_arg[0] != '\0') ? out_dir_arg : png_dir;
     const int N = hdr[1];
@@ -182,6 +184,10 @@ int main(int argc, char **argv)
         printf("Kernel_MPI: %d f_NL shape%s%s\n", num_active, num_active == 1 ? "" : "s",
                debug_term ? " [KERNEL_ONLY_TERM]" : "");
         printf("  N=%d  M=%d (padding %.3fx)  BoxSize=%g\n", N, M, (double)M / N, kp.box_size);
+        if (kp.powerspec_k)
+            printf("  k -> P_phi(k)^(-1/3): n_s=%g, k_exp=%.6f\n", kp.n_s, k_exp);
+        else
+            printf("  k -> |k| (scale-invariant kernels)\n");
         printf("  ranks=%d (size_x=%d x size_z=%d), OMP threads/rank=%d\n",
                num_ranks, size_x, size_z, omp_get_max_threads());
         printf("  precision=%s, batches=%d, pad_2N=%d, zero_nyquist=%d\n",
@@ -231,7 +237,7 @@ int main(int argc, char **argv)
     // Kernel terms
     // ==================================================================================
     KernelPass P;
-    kernel_pass_init(&P, &K, zd_comm_2d, kp.box_size, phi, out);
+    kernel_pass_init(&P, &K, zd_comm_2d, kp.box_size, k_exp, phi, out);
 
     if (rank == 0) {
         double gb = 1.0e-9 * sizeof(fftw_complex_t);

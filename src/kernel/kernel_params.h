@@ -17,6 +17,9 @@ typedef struct {
     int found[7];        // BoxSize, NumZRanks, 4 x f_NL, KernelPadM
     char png_dir[4096];  // ZD_PNG_DIR, or "png_slices"
     int file_float64;    // ZD_PNG_FileFloat64: 1 writes kernels as float64, 0 (default) float32
+    double n_s;          // ZD_n_s
+    int found_n_s;
+    int powerspec_k;     // KernelPowerSpecK: 1 replaces |k| by P_phi(k)^(-1/3) ∝ |k|^((4-n_s)/3)
 } KernelParams;
 
 // Keys: BoxSize, NumZRanks, ZD_f_NL_local, ZD_f_NL_equil, ZD_f_NL_orthoCMB,
@@ -26,6 +29,7 @@ typedef struct {
 // be read or ZD_PNG_DIR does not fit. Missing keys are reported through found[], not here.
 // A syntax error in the file makes ParseHeader print the error and exit.
 int kernel_params_load(const char *path, KernelParams *kp);
+
 
 #ifdef __cplusplus
 }
